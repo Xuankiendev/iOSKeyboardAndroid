@@ -41,6 +41,19 @@ class KeyboardPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_VIETNAMESE_TELEX, false)
         set(value) = prefs.edit().putBoolean(KEY_VIETNAMESE_TELEX, value).apply()
 
+    fun getRecentEmojis(): List<String> {
+        val raw = prefs.getString(KEY_RECENT_EMOJIS, "") ?: ""
+        return if (raw.isEmpty()) emptyList() else raw.split("\u0001").filter { it.isNotEmpty() }
+    }
+
+    fun addRecentEmoji(emoji: String) {
+        val list = getRecentEmojis().toMutableList()
+        list.remove(emoji)
+        list.add(0, emoji)
+        val trimmed = list.take(24)
+        prefs.edit().putString(KEY_RECENT_EMOJIS, trimmed.joinToString("\u0001")).apply()
+    }
+
     fun isDarkMode(context: Context): Boolean {
         return when (themeMode) {
             ThemeMode.LIGHT -> false
@@ -72,5 +85,6 @@ class KeyboardPrefs(context: Context) {
         private const val KEY_DOUBLE_SPACE_PERIOD = "double_space_period"
         private const val KEY_SUGGESTIONS_ENABLED = "suggestions_enabled"
         private const val KEY_VIETNAMESE_TELEX = "vietnamese_telex"
+        private const val KEY_RECENT_EMOJIS = "recent_emojis"
     }
 }

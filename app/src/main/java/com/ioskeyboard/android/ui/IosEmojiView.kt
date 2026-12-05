@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.view.Gravity
-import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.GridLayout
@@ -12,6 +11,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.ioskeyboard.android.emoji.EmojiData
+import com.ioskeyboard.android.prefs.KeyboardPrefs
 
 class IosEmojiView(context: Context) : LinearLayout(context) {
 
@@ -24,8 +24,9 @@ class IosEmojiView(context: Context) : LinearLayout(context) {
     var listener: Listener? = null
 
     private val density = context.resources.displayMetrics.density
+    private val prefs = KeyboardPrefs(context)
     private var isDark = false
-    private var selectedCatIdx = 0
+    private var selectedTabIdx = 1 // Default to Smileys & People (index 0 is Recent)
 
     private val categoryTitleView = TextView(context)
     private val emojiGrid = GridLayout(context)
@@ -35,12 +36,12 @@ class IosEmojiView(context: Context) : LinearLayout(context) {
 
     init {
         orientation = VERTICAL
-        layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(256).toInt())
+        layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(284).toInt())
 
         categoryTitleView.apply {
             textSize = 12f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            setPadding(dp(12).toInt(), dp(6).toInt(), dp(12).toInt(), dp(4).toInt())
+            setPadding(dp(12).toInt(), dp(8).toInt(), dp(12).toInt(), dp(4).toInt())
         }
         addView(categoryTitleView)
 
@@ -54,12 +55,19 @@ class IosEmojiView(context: Context) : LinearLayout(context) {
 
         bottomBar.orientation = HORIZONTAL
         bottomBar.gravity = Gravity.CENTER_VERTICAL
-        bottomBar.setPadding(dp(8).toInt(), dp(4).toInt(), dp(8).toInt(), dp(6).toInt())
-        addView(bottomBar, LayoutParams(LayoutParams.MATCH_PARENT, dp(44).toInt()))
+        bottomBar.setPadding(dp(8).toInt(), dp(4).toInt(), dp(8).toInt(), dp(22).toInt())
+        addView(bottomBar, LayoutParams(LayoutParams.MATCH_PARENT, dp(62).toInt()))
 
         buildBottomBar()
-        loadCategory(0)
+        val hasRecent = prefs.getRecentEmojis().isNotEmpty()
+        loadTab(if (hasRecent) 0 else 1)
         applyTheme(false)
+    }
+
+    fun refreshRecentIfSelected() {
+        if (selectedTabIdx == 0) {
+            loadTab(0)
+        }
     }
 
     fun applyTheme(dark: Boolean) {
@@ -89,13 +97,24 @@ class IosEmojiView(context: Context) : LinearLayout(context) {
         }
         bottomBar.addView(abcBtn, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
 
-        // Category tabs
+        // Tab 0: Frequently Used
+        val recentBtn = TextView(context).apply {
+            text = "🕒"
+            textSize = 17f
+            gravity = Gravity.CENTER
+            setOnClickListener { loadTab(0) }
+        }
+        categoryButtons.add(recentBtn)
+        bottomBar.addView(recentBtn, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+
+        // Category tabs 1..N
         EmojiData.categories.forEachIndexed { idx, cat ->
+            val tabIdx = idx + 1
             val btn = TextView(context).apply {
                 text = cat.icon
-                textSize = 18f
+                textSize = 17f
                 gravity = Gravity.CENTER
-                setOnClickListener { loadCategory(idx) }
+                setOnClickListener { loadTab(tabIdx) }
             }
             categoryButtons.add(btn)
             bottomBar.addView(btn, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
@@ -112,20 +131,30 @@ class IosEmojiView(context: Context) : LinearLayout(context) {
         bottomBar.addView(delBtn, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
     }
 
-    private fun loadCategory(idx: Int) {
-        selectedCatIdx = idx
-        val cat = EmojiData.categories[idx]
-        categoryTitleView.text = cat.name.uppercase()
+    private fun loadTab(tabIdx: Int) {
+        selectedTabIdx = tabIdx
+        val (title, emojis) = if (tabIdx == 0) {
+            val recent = prefs.getRecentEmojis()
+            "FREQUENTLY USED" to (recent.ifEmpty { listOf("😀", "😂", "❤️", "👍", "🔥", "😭", "🙏", "✨") })
+        } else {
+            val cat = EmojiData.categories[tabIdx - 1]
+            cat.name.uppercase() to cat.emojis
+        }
+
+        categoryTitleView.text = title
         emojiGrid.removeAllViews()
 
         val colWidth = (resources.displayMetrics.widthPixels - dp(12).toInt()) / 8
-        for (emoji in cat.emojis) {
+        for (emoji in emojis) {
             val tv = TextView(context).apply {
                 text = emoji
                 textSize = 24f
                 gravity = Gravity.CENTER
                 setPadding(0, dp(6).toInt(), 0, dp(6).toInt())
-                setOnClickListener { listener?.onEmojiSelected(emoji) }
+                setOnClickListener {
+                    prefs.addRecentEmoji(emoji)
+                    listener?.onEmojiSelected(emoji)
+                }
             }
             val lp = GridLayout.LayoutParams().apply {
                 width = colWidth
@@ -144,7 +173,7 @@ class IosEmojiView(context: Context) : LinearLayout(context) {
             (bottomBar.getChildAt(bottomBar.childCount - 1) as? TextView)?.setTextColor(textColor)
         }
         categoryButtons.forEachIndexed { idx, btn ->
-            btn.alpha = if (idx == selectedCatIdx) 1.0f else 0.45f
+            btn.alpha = if (idx == selectedTabIdx) 1.0f else 0.4f
         }
     }
 

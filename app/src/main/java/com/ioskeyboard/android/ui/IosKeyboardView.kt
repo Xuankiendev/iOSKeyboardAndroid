@@ -22,6 +22,13 @@ import kotlin.math.roundToInt
 
 class IosKeyboardView(context: Context) : View(context) {
 
+    enum class EditAction {
+        SELECT_ALL,
+        CUT,
+        COPY,
+        PASTE
+    }
+
     interface Listener {
         fun onCharKey(char: String)
         fun onBackspace()
@@ -31,6 +38,7 @@ class IosKeyboardView(context: Context) : View(context) {
         fun onEmojiToggle()
         fun onLanguageToggle()
         fun onSuggestionClick(suggestion: String)
+        fun onEditAction(action: EditAction)
         fun onCursorMove(deltaSteps: Int)
         fun onKeyFeedback(keyType: KeyType)
     }
@@ -123,7 +131,10 @@ class IosKeyboardView(context: Context) : View(context) {
     private var rows: List<List<KeySpec>> = IosLayouts.alphaRows(returnLabel)
     private val keyBoxes = mutableListOf<KeyBox>()
     private val suggestionRects = Array(3) { RectF() }
+    private val editActionRects = Array(5) { RectF() } // All, Cut, Copy, Paste, Close
+    private val clipBadgeRect = RectF()
     private val langBadgeRect = RectF()
+    private var isEditBarOpen = false
 
     // Touch state
     private var activeKey: KeyBox? = null
@@ -179,7 +190,7 @@ class IosKeyboardView(context: Context) : View(context) {
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
         val suggestionH = if (showSuggestions) dp(40f) else 0f
-        val keysAreaH = dp(216f) // 4 rows * ~43dp + gaps + top/bottom padding
+        val keysAreaH = dp(244f) // 4 rows * ~43dp + gaps + top/bottom iOS chin padding
         val totalH = (suggestionH + keysAreaH).roundToInt()
         setMeasuredDimension(w, totalH)
     }
@@ -195,17 +206,28 @@ class IosKeyboardView(context: Context) : View(context) {
 
         val suggestionH = if (showSuggestions) dp(40f) else 0f
         if (showSuggestions) {
-            val badgeW = dp(38f)
-            val usableW = w - badgeW - dp(6f)
+            val langW = dp(34f)
+            val clipW = dp(34f)
+            val rightMargin = dp(6f)
+            val gap = dp(4f)
+            val usableW = w - langW - clipW - rightMargin - gap * 2
             val colW = usableW / 3f
             for (i in 0 until 3) {
                 suggestionRects[i].set(i * colW, 0f, (i + 1) * colW, suggestionH)
             }
-            langBadgeRect.set(usableW + dp(2f), dp(7f), w - dp(6f), suggestionH - dp(7f))
+            clipBadgeRect.set(usableW + gap, dp(7f), usableW + gap + clipW, suggestionH - dp(7f))
+            langBadgeRect.set(clipBadgeRect.right + gap, dp(7f), w - rightMargin, suggestionH - dp(7f))
+
+            val closeW = dp(40f)
+            val actionW = (w - closeW) / 4f
+            for (i in 0 until 4) {
+                editActionRects[i].set(i * actionW, 0f, (i + 1) * actionW, suggestionH)
+            }
+            editActionRects[4].set(4 * actionW, 0f, w.toFloat(), suggestionH)
         }
 
         val topPad = suggestionH + dp(7f)
-        val bottomPad = dp(6f)
+        val bottomPad = dp(32f)
         val sidePad = dp(3.5f)
         val rowGap = dp(10.5f)
         val keyGap = dp(5.5f)
@@ -270,6 +292,29 @@ class IosKeyboardView(context: Context) : View(context) {
         suggestionTextPaint.textSize = dp(15.5f)
         val highlightBg = if (isDarkMode) Color.parseColor("#2C2C2E") else Color.parseColor("#C2C5CC")
 
+        if (isEditBarOpen) {
+            val labels = listOf("All", "Cut", "Copy", "Paste", "✕")
+            suggestionTextPaint.textSize = dp(14.5f)
+            for (i in 0 until 5) {
+                val r = editActionRects[i]
+                if (pressedSuggestionIdx == i) {
+                    bgPaint.color = highlightBg
+                    canvas.drawRect(r, bgPaint)
+                }
+                suggestionTextPaint.color = if (i == 3) {
+                    if (isDarkMode) Color.parseColor("#0A84FF") else Color.parseColor("#007AFF")
+                } else {
+                    if (isDarkMode) Color.WHITE else Color.parseColor("#1C1C1E")
+                }
+                val baseline = r.centerY() - (suggestionTextPaint.descent() + suggestionTextPaint.ascent()) / 2f
+                canvas.drawText(labels[i], r.centerX(), baseline, suggestionTextPaint)
+                if (i < 4) {
+                    canvas.drawLine(r.right, dp(10f), r.right, barH - dp(10f), dividerPaint)
+                }
+            }
+            return
+        }
+
         for (i in 0 until 3) {
             val r = suggestionRects[i]
             if (pressedSuggestionIdx == i) {
@@ -287,6 +332,14 @@ class IosKeyboardView(context: Context) : View(context) {
                 canvas.drawLine(divX, dp(10f), divX, barH - dp(10f), dividerPaint)
             }
         }
+
+        // Clipboard / Edit pill
+        badgePaint.color = if (isDarkMode) Color.parseColor("#3A3A3C") else Color.parseColor("#B8BCC4")
+        canvas.drawRoundRect(clipBadgeRect, dp(6f), dp(6f), badgePaint)
+        badgeTextPaint.color = if (isDarkMode) Color.WHITE else Color.parseColor("#1C1C1E")
+        badgeTextPaint.textSize = dp(12.5f)
+        val clipBaseline = clipBadgeRect.centerY() - (badgeTextPaint.descent() + badgeTextPaint.ascent()) / 2f
+        canvas.drawText("📋", clipBadgeRect.centerX(), clipBaseline, badgeTextPaint)
 
         // EN / VI quick toggle pill on the far right
         badgePaint.color = if (vietnameseMode) {
@@ -480,8 +533,24 @@ class IosKeyboardView(context: Context) : View(context) {
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                // Check suggestion bar & lang badge first
+                // Check suggestion bar, clipboard & lang badge first
                 if (showSuggestions && y <= dp(40f)) {
+                    if (isEditBarOpen) {
+                        for (i in 0 until 5) {
+                            if (editActionRects[i].contains(x, y)) {
+                                pressedSuggestionIdx = i
+                                invalidate()
+                                return true
+                            }
+                        }
+                        return true
+                    }
+                    if (clipBadgeRect.contains(x, y)) {
+                        triggerHaptic()
+                        isEditBarOpen = true
+                        invalidate()
+                        return true
+                    }
                     if (langBadgeRect.contains(x, y)) {
                         triggerHaptic()
                         listener?.onLanguageToggle()
@@ -577,12 +646,27 @@ class IosKeyboardView(context: Context) : View(context) {
                 cancelTimers()
 
                 if (pressedSuggestionIdx != -1) {
-                    val text = suggestions.getOrNull(pressedSuggestionIdx).orEmpty()
+                    val idx = pressedSuggestionIdx
                     pressedSuggestionIdx = -1
                     invalidate()
-                    if (text.isNotEmpty()) {
+                    if (isEditBarOpen) {
                         triggerHaptic()
-                        listener?.onSuggestionClick(text)
+                        when (idx) {
+                            0 -> listener?.onEditAction(EditAction.SELECT_ALL)
+                            1 -> listener?.onEditAction(EditAction.CUT)
+                            2 -> listener?.onEditAction(EditAction.COPY)
+                            3 -> listener?.onEditAction(EditAction.PASTE)
+                            4 -> {
+                                isEditBarOpen = false
+                                invalidate()
+                            }
+                        }
+                    } else {
+                        val text = suggestions.getOrNull(idx).orEmpty()
+                        if (text.isNotEmpty()) {
+                            triggerHaptic()
+                            listener?.onSuggestionClick(text)
+                        }
                     }
                     return true
                 }

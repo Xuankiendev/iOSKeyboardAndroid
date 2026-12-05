@@ -1,5 +1,7 @@
 package com.ioskeyboard.android.service
 
+import android.content.ClipboardManager
+import android.content.Context
 import android.inputmethodservice.InputMethodService
 import android.text.InputType
 import android.view.KeyEvent
@@ -47,6 +49,7 @@ class IosKeyboardService : InputMethodService() {
                 override fun onEmojiToggle() = showEmojiPanel(true)
                 override fun onLanguageToggle() = toggleVietnameseMode()
                 override fun onSuggestionClick(suggestion: String) = applySuggestion(suggestion)
+                override fun onEditAction(action: IosKeyboardView.EditAction) = handleEditAction(action)
                 override fun onCursorMove(deltaSteps: Int) = moveCursor(deltaSteps)
                 override fun onKeyFeedback(keyType: KeyType) = playKeySound(keyType)
             }
@@ -101,6 +104,9 @@ class IosKeyboardService : InputMethodService() {
 
     private fun showEmojiPanel(show: Boolean) {
         isShowingEmoji = show
+        if (show) {
+            emojiView.refreshRecentIfSelected()
+        }
         keyboardView.visibility = if (show) View.GONE else View.VISIBLE
         emojiView.visibility = if (show) View.VISIBLE else View.GONE
     }
@@ -244,6 +250,30 @@ class IosKeyboardService : InputMethodService() {
         }
         ic.commitText("$clean ", 1)
         updateAutoCaps(currentInputEditorInfo)
+        updateSuggestions()
+    }
+
+    private fun handleEditAction(action: IosKeyboardView.EditAction) {
+        val ic = currentInputConnection ?: return
+        when (action) {
+            IosKeyboardView.EditAction.SELECT_ALL -> ic.performContextMenuAction(android.R.id.selectAll)
+            IosKeyboardView.EditAction.CUT -> ic.performContextMenuAction(android.R.id.cut)
+            IosKeyboardView.EditAction.COPY -> ic.performContextMenuAction(android.R.id.copy)
+            IosKeyboardView.EditAction.PASTE -> {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val clip = cm?.primaryClip
+                val text = if (clip != null && clip.itemCount > 0) {
+                    clip.getItemAt(0).coerceToText(this)?.toString()
+                } else {
+                    null
+                }
+                if (!text.isNullOrEmpty()) {
+                    ic.commitText(text, 1)
+                } else {
+                    ic.performContextMenuAction(android.R.id.paste)
+                }
+            }
+        }
         updateSuggestions()
     }
 
